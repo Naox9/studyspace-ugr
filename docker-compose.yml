@@ -1,0 +1,132 @@
+version: "3.9"
+
+# =====================================================================
+# StudySpace UGR — Docker Compose
+# Autor: Naoufal Zikar | Ingeniería de Sistemas de Información — UGR
+#
+# Servicios:
+#   sql-db      → PostgreSQL (datos transaccionales)
+#   nosql-db    → MongoDB    (logs, reportes, TTL de reservas)
+#   backend     → API REST Node.js + Express
+#   fastapi     → Documentación interactiva con FastAPI + Python
+#   frontend    → React 18 compilado y servido con Nginx
+#
+# Arranque: docker compose up --build
+# Parada:   docker compose down
+# =====================================================================
+
+services:
+
+  # ── BASE DE DATOS SQL ─────────────────────────────────────────────
+  sql-db:
+    image: postgres:15
+    container_name: sql-db
+    restart: always
+    environment:
+      POSTGRES_DB: ${PG_DATABASE:-studyspace_ugr}
+      POSTGRES_USER: ${PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── BASE DE DATOS NOSQL ───────────────────────────────────────────
+  nosql-db:
+    image: mongo:7
+    container_name: nosql-db
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-mongoadmin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-mongopass}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── BACKEND API REST (Node.js + Express) ──────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: backend
+    restart: always
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      PG_HOST: sql-db
+      PG_PORT: 5432
+      PG_DATABASE: ${PG_DATABASE:-studyspace_ugr}
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      MONGO_URI: mongodb://${MONGO_USER:-mongoadmin}:${MONGO_PASSWORD:-mongopass}@nosql-db:27017
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change_this_secret_in_production}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change_this_refresh_secret}
+      JWT_ACCESS_EXPIRES: 15m
+      JWT_REFRESH_EXPIRES: 7d
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-http://localhost:3001/api/auth/google/callback}
+      EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_USER: ${EMAIL_USER:-}
+      EMAIL_PASS: ${EMAIL_PASS:-}
+      FRONTEND_URL: http://localhost:3000
+    depends_on:
+      sql-db:
+        condition: service_healthy
+      nosql-db:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  # ── FASTAPI — Documentación interactiva Python ────────────────────
+  fastapi:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.python
+    container_name: fastapi-docs
+    restart: always
+    ports:
+      - "8000:8000"
+    networks:
+      - app-network
+
+  # ── FRONTEND REACT ────────────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    restart: always
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - app-network
+
+# ── VOLÚMENES PERSISTENTES ────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  mongo_data:
+
+# ── RED INTERNA ───────────────────────────────────────────────────────────────
+networks:
+  app-network:
+    driver: bridge
