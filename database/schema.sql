@@ -28,6 +28,8 @@ CREATE TABLE USUARIO (
     password            VARCHAR(255) NOT NULL,          -- Hash bcrypt (10 salt rounds)
     rol                 rol_enum     NOT NULL DEFAULT 'estudiante',
     puntos_penalizacion INT          NOT NULL DEFAULT 0 CHECK (puntos_penalizacion >= 0),
+    google_id           VARCHAR(255) UNIQUE,             -- NULL si el usuario no usa Google OAuth
+    refresh_token        TEXT,                            -- Hash bcrypt del refresh token JWT vigente
     creado_en           TIMESTAMP    NOT NULL DEFAULT NOW(),
     actualizado_en      TIMESTAMP    NOT NULL DEFAULT NOW(),
     CONSTRAINT email_ugr CHECK (email LIKE '%@correo.ugr.es')
@@ -110,11 +112,11 @@ CREATE INDEX idx_equipamiento_sala
 
 -- ─── DATOS DE PRUEBA (SEED) ───────────────────────────────────────────────────
 
--- Usuarios de ejemplo (contraseñas: Password123)
+-- Usuarios de ejemplo (contraseña para los tres: Password123)
 INSERT INTO USUARIO (nombre, apellidos, email, password, rol) VALUES
-('Admin', 'Sistema', 'admin@correo.ugr.es', '$2b$10$placeholder_hash_admin', 'admin'),
-('Gestor', 'Biblioteca', 'gestor@correo.ugr.es', '$2b$10$placeholder_hash_gestor', 'gestor'),
-('Naoufal', 'Zikar', 'naoufal@correo.ugr.es', '$2b$10$placeholder_hash_user', 'estudiante');
+('Admin', 'Sistema', 'admin@correo.ugr.es', '$2a$10$kEIIKqO9siksBICkjVdoNO0czL6/EI8gD6G06ti8lYyXk6wgKvxNu', 'admin'),
+('Gestor', 'Biblioteca', 'gestor@correo.ugr.es', '$2a$10$kEIIKqO9siksBICkjVdoNO0czL6/EI8gD6G06ti8lYyXk6wgKvxNu', 'gestor'),
+('Naoufal', 'Zikar', 'naoufal@correo.ugr.es', '$2a$10$kEIIKqO9siksBICkjVdoNO0czL6/EI8gD6G06ti8lYyXk6wgKvxNu', 'estudiante');
 
 -- Espacios de ejemplo
 INSERT INTO ESPACIO (nombre_sala, capacidad, ubicacion, estado) VALUES

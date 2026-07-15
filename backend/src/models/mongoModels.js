@@ -1,42 +1,17 @@
 const mongoose = require('mongoose');
 const { Schema } = mongoose;
 
-// ─── USUARIO ─────────────────────────────────────────────────────────────────
-const usuarioSchema = new Schema({
-  nombre: { type: String, required: true, trim: true, maxlength: 50 },
-  apellidos: { type: String, required: true, trim: true, maxlength: 100 },
-  email: {
-    type: String,
-    required: true,
-    unique: true,
-    lowercase: true,
-    match: [/^[^\s@]+@correo\.ugr\.es$/, 'El email debe ser @correo.ugr.es'],
-  },
-  password: { type: String, required: true, select: false },
-  rol: { type: String, enum: ['estudiante', 'gestor', 'admin'], default: 'estudiante' },
-  puntos_penalizacion: { type: Number, default: 0, min: 0 },
-  google_id: { type: String, sparse: true },
-  refresh_token: { type: String, select: false },
-}, { timestamps: { createdAt: 'creado_en', updatedAt: 'actualizado_en' } });
-
-// ─── ESPACIO ─────────────────────────────────────────────────────────────────
-const espacioSchema = new Schema({
-  nombre_sala: { type: String, required: true, unique: true, trim: true, maxlength: 50 },
-  capacidad: { type: Number, required: true, min: 1 },
-  ubicacion: { type: String, required: true, trim: true },
-  estado: {
-    type: String,
-    enum: ['disponible', 'ocupada', 'reservada', 'mantenimiento', 'fuera_servicio'],
-    default: 'disponible',
-  },
-  // Array embebido: aprovechar flexibilidad de MongoDB (no necesita tabla separada como en SQL)
-  equipamiento: [{ type: String, trim: true }],
-}, { timestamps: { createdAt: 'creado_en', updatedAt: 'actualizado_en' } });
+// NOTA: USUARIO y ESPACIO ya NO viven en MongoDB — se movieron a PostgreSQL
+// (ver database/schema.sql y backend/src/repositories/usuarioRepo.js / espacioRepo.js).
+// Los modelos de abajo (Reserva, Log, Reporte) siguen en Mongo porque necesitan
+// la flexibilidad de esquema y el índice TTL que no tiene sentido replicar en SQL.
+// usuario_id/espacio_id ya no son ObjectId con ref: ahora son enteros que apuntan
+// al id_usuario / id_sala de PostgreSQL (referencia cruzada por ID, sin FK a nivel de BD).
 
 // ─── RESERVA ─────────────────────────────────────────────────────────────────
 const reservaSchema = new Schema({
-  usuario_id: { type: Schema.Types.ObjectId, ref: 'Usuario', required: true },
-  espacio_id: { type: Schema.Types.ObjectId, ref: 'Espacio', required: true },
+  usuario_id: { type: Number, required: true },
+  espacio_id: { type: Number, required: true },
   fecha_reserva: { type: Date, required: true },
   // hora_inicio y hora_fin como strings HH:MM (deliberado):
   // el sistema gestiona franjas horarias que siempre se combinan con fecha_reserva,
@@ -56,7 +31,7 @@ const reservaSchema = new Schema({
 // ─── LOG ──────────────────────────────────────────────────────────────────────
 const logSchema = new Schema({
   tipo: { type: String, required: true },
-  usuario_id: { type: Schema.Types.ObjectId, ref: 'Usuario' },
+  usuario_id: { type: Number },
   detalle: { type: Schema.Types.Mixed },
   ip: { type: String },
   creado_en: { type: Date, default: Date.now },
@@ -68,7 +43,7 @@ const logSchema = new Schema({
 const reporteSchema = new Schema({
   tipo: { type: String, required: true, enum: ['ocupacion_diaria', 'ocupacion_semanal', 'sala_mas_solicitada', 'penalizaciones'] },
   generado_en: { type: Date, default: Date.now },
-  generado_por: { type: Schema.Types.ObjectId, ref: 'Usuario' },
+  generado_por: { type: Number },
   periodo: {
     desde: { type: String },
     hasta: { type: String },
@@ -77,8 +52,6 @@ const reporteSchema = new Schema({
 });
 
 module.exports = {
-  Usuario: mongoose.model('Usuario', usuarioSchema),
-  Espacio: mongoose.model('Espacio', espacioSchema),
   Reserva: mongoose.model('Reserva', reservaSchema),
   Log: mongoose.model('Log', logSchema),
   Reporte: mongoose.model('Reporte', reporteSchema),

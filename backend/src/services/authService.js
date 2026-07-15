@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { Usuario } = require('../models/mongoModels');
+const usuarioRepo = require('../repositories/usuarioRepo');
 const logger = require('../config/logger');
 
 const SALT_ROUNDS = 10;
@@ -30,7 +30,7 @@ const generateTokens = (usuario) => {
 
 // ─── REGISTRAR USUARIO ────────────────────────────────────────────────────────
 const register = async ({ nombre, apellidos, email, password, rol }) => {
-  const existe = await Usuario.findOne({ email });
+  const existe = await usuarioRepo.findByEmail(email);
   if (existe) {
     const error = new Error('Ya existe un usuario con ese email');
     error.status = 409;
@@ -38,7 +38,7 @@ const register = async ({ nombre, apellidos, email, password, rol }) => {
   }
 
   const hashedPassword = await hashPassword(password);
-  const usuario = await Usuario.create({
+  const usuario = await usuarioRepo.create({
     nombre, apellidos, email,
     password: hashedPassword,
     rol: rol || 'estudiante',
@@ -48,15 +48,14 @@ const register = async ({ nombre, apellidos, email, password, rol }) => {
   const { accessToken, refreshToken } = generateTokens(usuario);
 
   // Guardar refresh token (hasheado) en la BD
-  usuario.refresh_token = await bcrypt.hash(refreshToken, 5);
-  await usuario.save();
+  await usuarioRepo.updateRefreshToken(usuario.id_usuario, await bcrypt.hash(refreshToken, 5));
 
   return { usuario: { id: usuario._id, nombre, apellidos, email, rol: usuario.rol }, accessToken, refreshToken };
 };
 
 // ─── LOGIN ────────────────────────────────────────────────────────────────────
 const login = async ({ email, password }) => {
-  const usuario = await Usuario.findOne({ email }).select('+password');
+  const usuario = await usuarioRepo.findByEmail(email);
   if (!usuario) {
     const error = new Error('Credenciales incorrectas');
     error.status = 401;
@@ -73,8 +72,7 @@ const login = async ({ email, password }) => {
   logger.info(`Login exitoso: ${email}`);
   const { accessToken, refreshToken } = generateTokens(usuario);
 
-  usuario.refresh_token = await bcrypt.hash(refreshToken, 5);
-  await usuario.save();
+  await usuarioRepo.updateRefreshToken(usuario.id_usuario, await bcrypt.hash(refreshToken, 5));
 
   return {
     usuario: { id: usuario._id, nombre: usuario.nombre, email: usuario.email, rol: usuario.rol },
@@ -87,17 +85,22 @@ const login = async ({ email, password }) => {
 const refreshAccessToken = async (refreshToken) => {
   try {
     const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
-    const usuario = await Usuario.findById(decoded.id).select('+refresh_token');
+    const usuario = await usuarioRepo.findById(decoded.id);
     if (!usuario || !usuario.refresh_token) {
       throw Object.assign(new Error('Refresh token inválido'), { status: 401 });
     }
 
+    const tokenValido = await bcrypt.compare(refreshToken, usuario.refresh_token);
+    if (!tokenValido) {
+      throw Object.assign(new Error('Refresh token inválido'), { status: 401 });
+    }
+
     const { accessToken, refreshToken: newRefreshToken } = generateTokens(usuario);
-    usuario.refresh_token = await bcrypt.hash(newRefreshToken, 5);
-    await usuario.save();
+    await usuarioRepo.updateRefreshToken(usuario.id_usuario, await bcrypt.hash(newRefreshToken, 5));
 
     return { accessToken, refreshToken: newRefreshToken };
-  } catch {
+  } catch (err) {
+    if (err.status) throw err;
     throw Object.assign(new Error('Refresh token inválido o expirado'), { status: 401 });
   }
 };
@@ -109,9 +112,9 @@ const loginConGoogle = async (profile) => {
     throw Object.assign(new Error('Solo se permiten cuentas @correo.ugr.es'), { status: 403 });
   }
 
-  let usuario = await Usuario.findOne({ email });
+  let usuario = await usuarioRepo.findByEmail(email);
   if (!usuario) {
-    usuario = await Usuario.create({
+    usuario = await usuarioRepo.create({
       nombre: profile.name.givenName,
       apellidos: profile.name.familyName,
       email,
@@ -123,6 +126,8 @@ const loginConGoogle = async (profile) => {
   }
 
   const { accessToken, refreshToken } = generateTokens(usuario);
+  await usuarioRepo.updateRefreshToken(usuario.id_usuario, await bcrypt.hash(refreshToken, 5));
+
   return { usuario, accessToken, refreshToken };
 };
 

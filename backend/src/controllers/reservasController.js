@@ -1,4 +1,6 @@
-const { Reserva, Espacio, Usuario } = require('../models/mongoModels');
+const { Reserva } = require('../models/mongoModels');
+const espacioRepo = require('../repositories/espacioRepo');
+const usuarioRepo = require('../repositories/usuarioRepo');
 const { confirmarCheckin } = require('../services/checkinService');
 const { emailConfirmacionReserva, emailCancelacion } = require('../services/emailService');
 const logger = require('../config/logger');
@@ -10,6 +12,46 @@ const calcularHoras = (horaInicio, horaFin) => {
   const [h1, m1] = horaInicio.split(':').map(Number);
   const [h2, m2] = horaFin.split(':').map(Number);
   return ((h2 * 60 + m2) - (h1 * 60 + m1)) / 60;
+};
+
+// Reserva (Mongo) ya no puede hacer .populate('espacio_id'/'usuario_id') porque esas
+// entidades viven en PostgreSQL. Estos helpers hacen el "join" a mano, en memoria,
+// devolviendo el mismo shape que antes daba Mongoose populate (para no tocar el frontend).
+const conEspacio = async (reservaPlano) => {
+  const espacio = await espacioRepo.findById(reservaPlano.espacio_id);
+  return {
+    ...reservaPlano,
+    espacio_id: espacio
+      ? { _id: espacio._id, nombre_sala: espacio.nombre_sala, ubicacion: espacio.ubicacion, estado: espacio.estado }
+      : null,
+  };
+};
+
+const conEspacioYUsuario = async (reservaPlano) => {
+  const [espacio, usuario] = await Promise.all([
+    espacioRepo.findById(reservaPlano.espacio_id),
+    usuarioRepo.findById(reservaPlano.usuario_id),
+  ]);
+  return {
+    ...reservaPlano,
+    espacio_id: espacio ? { _id: espacio._id, nombre_sala: espacio.nombre_sala, ubicacion: espacio.ubicacion } : null,
+    usuario_id: usuario ? { _id: usuario._id, nombre: usuario.nombre, apellidos: usuario.apellidos, email: usuario.email } : null,
+  };
+};
+
+// Enriquecer una LISTA de reservas sin hacer N+1 queries: se piden todos los
+// espacios de golpe con findByIds y se hace el merge en memoria.
+const conEspacioEnLista = async (reservas) => {
+  const ids = [...new Set(reservas.map(r => r.espacio_id))];
+  const espacios = await espacioRepo.findByIds(ids);
+  const porId = Object.fromEntries(espacios.map(e => [String(e.id_sala), e]));
+  return reservas.map(r => {
+    const e = porId[String(r.espacio_id)];
+    return {
+      ...r,
+      espacio_id: e ? { _id: e._id, nombre_sala: e.nombre_sala, ubicacion: e.ubicacion, estado: e.estado } : null,
+    };
+  });
 };
 
 /**
@@ -33,7 +75,7 @@ const calcularHoras = (horaInicio, horaFin) => {
  *             type: object
  *             required: [espacio_id, fecha_reserva, hora_inicio, hora_fin]
  *             properties:
- *               espacio_id: { type: string }
+ *               espacio_id: { type: integer }
  *               fecha_reserva: { type: string, format: date, example: "2026-07-15" }
  *               hora_inicio: { type: string, example: "10:00" }
  *               hora_fin: { type: string, example: "12:00" }
@@ -44,19 +86,20 @@ const calcularHoras = (horaInicio, horaFin) => {
  */
 const createReserva = async (req, res, next) => {
   try {
-    const { espacio_id, fecha_reserva, hora_inicio, hora_fin } = req.body;
-    const usuarioId = req.usuario._id;
+    const espacioId = parseInt(req.body.espacio_id);
+    const { fecha_reserva, hora_inicio, hora_fin } = req.body;
+    const usuarioId = parseInt(req.usuario._id);
 
-    // 1. Verificar que el espacio existe y está disponible
-    const espacio = await Espacio.findById(espacio_id);
+    // 1. Verificar que el espacio existe (en PostgreSQL) y está disponible
+    const espacio = await espacioRepo.findById(espacioId);
     if (!espacio) return res.status(404).json({ status: 'error', message: 'Espacio no encontrado' });
     if (!['disponible', 'reservada'].includes(espacio.estado)) {
       return res.status(400).json({ status: 'error', message: `El espacio no está disponible (estado: ${espacio.estado})` });
     }
 
-    // 2. Comprobar conflicto de horario para esa sala y fecha
+    // 2. Comprobar conflicto de horario para esa sala y fecha (en MongoDB)
     const conflicto = await Reserva.findOne({
-      espacio_id,
+      espacio_id: espacioId,
       fecha_reserva: new Date(fecha_reserva),
       estado: { $in: ['pendiente', 'confirmada'] },
       $or: [
@@ -96,10 +139,10 @@ const createReserva = async (req, res, next) => {
     const expira = new Date(fecha_reserva);
     expira.setHours(h, m + 15, 0, 0);
 
-    // 5. Crear reserva
+    // 5. Crear reserva (en MongoDB, referenciando el id_sala de Postgres)
     const reserva = await Reserva.create({
       usuario_id: usuarioId,
-      espacio_id,
+      espacio_id: espacioId,
       fecha_reserva: new Date(fecha_reserva),
       hora_inicio,
       hora_fin,
@@ -110,7 +153,7 @@ const createReserva = async (req, res, next) => {
     emailConfirmacionReserva(req.usuario, reserva, espacio);
 
     logger.info(`Nueva reserva: ${req.usuario.email} → ${espacio.nombre_sala} ${fecha_reserva} ${hora_inicio}-${hora_fin}`);
-    res.status(201).json({ status: 'ok', data: reserva });
+    res.status(201).json({ status: 'ok', data: { ...reserva.toObject(), espacio_id: { _id: espacio._id, nombre_sala: espacio.nombre_sala, ubicacion: espacio.ubicacion } } });
   } catch (error) { next(error); }
 };
 
@@ -125,10 +168,11 @@ const createReserva = async (req, res, next) => {
  */
 const getMisReservas = async (req, res, next) => {
   try {
-    const reservas = await Reserva.find({ usuario_id: req.usuario._id })
-      .populate('espacio_id', 'nombre_sala ubicacion estado')
-      .sort({ fecha_reserva: -1 });
-    res.json({ status: 'ok', total: reservas.length, data: reservas });
+    const reservas = await Reserva.find({ usuario_id: parseInt(req.usuario._id) })
+      .sort({ fecha_reserva: -1 })
+      .lean();
+    const enriquecidas = await conEspacioEnLista(reservas);
+    res.json({ status: 'ok', total: enriquecidas.length, data: enriquecidas });
   } catch (error) { next(error); }
 };
 
@@ -150,7 +194,7 @@ const getMisReservas = async (req, res, next) => {
  */
 const checkin = async (req, res, next) => {
   try {
-    const reserva = await confirmarCheckin(req.params.id, req.usuario._id);
+    const reserva = await confirmarCheckin(req.params.id, parseInt(req.usuario._id));
     res.json({ status: 'ok', message: 'Check-in confirmado correctamente', data: reserva });
   } catch (error) { next(error); }
 };
@@ -171,10 +215,10 @@ const checkin = async (req, res, next) => {
  */
 const cancelarReserva = async (req, res, next) => {
   try {
-    const reserva = await Reserva.findById(req.params.id).populate('espacio_id');
+    const reserva = await Reserva.findById(req.params.id);
     if (!reserva) return res.status(404).json({ status: 'error', message: 'Reserva no encontrada' });
 
-    const esPropia = String(reserva.usuario_id) === String(req.usuario._id);
+    const esPropia = reserva.usuario_id === parseInt(req.usuario._id);
     const esAdminOGestor = ['admin', 'gestor'].includes(req.usuario.rol);
 
     if (!esPropia && !esAdminOGestor) {
@@ -188,7 +232,8 @@ const cancelarReserva = async (req, res, next) => {
     reserva.expira_en = undefined;
     await reserva.save();
 
-    emailCancelacion(req.usuario, reserva, reserva.espacio_id);
+    const espacio = await espacioRepo.findById(reserva.espacio_id);
+    if (espacio) emailCancelacion(req.usuario, reserva, espacio);
 
     logger.info(`Reserva ${reserva._id} cancelada por ${req.usuario.email}`);
     res.json({ status: 'ok', message: 'Reserva cancelada correctamente' });
@@ -208,15 +253,15 @@ const getAllReservas = async (req, res, next) => {
   try {
     const filtro = {};
     if (req.query.estado) filtro.estado = req.query.estado;
-    if (req.query.espacio_id) filtro.espacio_id = req.query.espacio_id;
+    if (req.query.espacio_id) filtro.espacio_id = parseInt(req.query.espacio_id);
 
     const reservas = await Reserva.find(filtro)
-      .populate('usuario_id', 'nombre apellidos email')
-      .populate('espacio_id', 'nombre_sala ubicacion')
       .sort({ fecha_reserva: -1 })
-      .limit(100);
+      .limit(100)
+      .lean();
 
-    res.json({ status: 'ok', total: reservas.length, data: reservas });
+    const enriquecidas = await Promise.all(reservas.map(conEspacioYUsuario));
+    res.json({ status: 'ok', total: enriquecidas.length, data: enriquecidas });
   } catch (error) { next(error); }
 };
 

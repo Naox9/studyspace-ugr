@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const connectMongoDB = require('./config/mongodb');
+const { testConnection: testPostgres } = require('./config/postgres');
 const swaggerSpec = require('./config/swagger');
 const logger = require('./config/logger');
 const passport = require('./config/passport');
@@ -74,6 +75,11 @@ const PORT = process.env.PORT || 3001;
 
 const start = async () => {
   try {
+    // PostgreSQL: usuarios y espacios (datos maestros / identidad)
+    await testPostgres();
+    logger.info('✅ PostgreSQL conectado correctamente');
+
+    // MongoDB: reservas, logs, reportes (capa operativa con TTL y agregaciones)
     await connectMongoDB();
     iniciarCronAutoExpiracion();
 

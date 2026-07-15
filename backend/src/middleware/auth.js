@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { Usuario } = require('../models/mongoModels');
+const usuarioRepo = require('../repositories/usuarioRepo');
 const logger = require('../config/logger');
 
 // ─── VERIFICAR JWT ────────────────────────────────────────────────────────────
@@ -17,7 +17,7 @@ const verifyToken = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
 
-    const usuario = await Usuario.findById(decoded.id);
+    const usuario = await usuarioRepo.findById(decoded.id);
     if (!usuario) {
       return res.status(401).json({
         status: 'error',

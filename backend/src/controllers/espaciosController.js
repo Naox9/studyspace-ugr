@@ -1,4 +1,4 @@
-const { Espacio } = require('../models/mongoModels');
+const espacioRepo = require('../repositories/espacioRepo');
 const logger = require('../config/logger');
 
 /**
@@ -26,11 +26,10 @@ const logger = require('../config/logger');
  */
 const getEspacios = async (req, res, next) => {
   try {
-    const filtro = {};
-    if (req.query.estado) filtro.estado = req.query.estado;
-    if (req.query.capacidad_min) filtro.capacidad = { $gte: parseInt(req.query.capacidad_min) };
-
-    const espacios = await Espacio.find(filtro).sort({ nombre_sala: 1 });
+    const espacios = await espacioRepo.findAll({
+      estado: req.query.estado,
+      capacidad_min: req.query.capacidad_min ? parseInt(req.query.capacidad_min) : undefined,
+    });
     res.json({ status: 'ok', total: espacios.length, data: espacios });
   } catch (error) { next(error); }
 };
@@ -45,14 +44,14 @@ const getEspacios = async (req, res, next) => {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: integer }
  *     responses:
  *       200: { description: Datos del espacio }
  *       404: { description: Espacio no encontrado }
  */
 const getEspacio = async (req, res, next) => {
   try {
-    const espacio = await Espacio.findById(req.params.id);
+    const espacio = await espacioRepo.findById(parseInt(req.params.id));
     if (!espacio) return res.status(404).json({ status: 'error', message: 'Espacio no encontrado' });
     res.json({ status: 'ok', data: espacio });
   } catch (error) { next(error); }
@@ -81,10 +80,15 @@ const getEspacio = async (req, res, next) => {
  */
 const createEspacio = async (req, res, next) => {
   try {
-    const espacio = await Espacio.create(req.body);
+    const espacio = await espacioRepo.create(req.body);
     logger.info(`Nuevo espacio creado: ${espacio.nombre_sala} por ${req.usuario.email}`);
     res.status(201).json({ status: 'ok', data: espacio });
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (error.code === '23505') { // unique_violation (nombre_sala duplicado)
+      return res.status(409).json({ status: 'error', message: 'Ya existe una sala con ese nombre' });
+    }
+    next(error);
+  }
 };
 
 /**
@@ -97,15 +101,13 @@ const createEspacio = async (req, res, next) => {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: integer }
  *     responses:
  *       200: { description: Espacio actualizado }
  */
 const updateEspacio = async (req, res, next) => {
   try {
-    const espacio = await Espacio.findByIdAndUpdate(req.params.id, req.body, {
-      new: true, runValidators: true,
-    });
+    const espacio = await espacioRepo.update(parseInt(req.params.id), req.body);
     if (!espacio) return res.status(404).json({ status: 'error', message: 'Espacio no encontrado' });
     logger.info(`Espacio ${espacio.nombre_sala} actualizado por ${req.usuario.email}`);
     res.json({ status: 'ok', data: espacio });
@@ -122,7 +124,7 @@ const updateEspacio = async (req, res, next) => {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: integer }
  *     requestBody:
  *       required: true
  *       content:
@@ -138,9 +140,7 @@ const updateEspacio = async (req, res, next) => {
 const updateEstado = async (req, res, next) => {
   try {
     const { estado } = req.body;
-    const espacio = await Espacio.findByIdAndUpdate(
-      req.params.id, { estado }, { new: true, runValidators: true }
-    );
+    const espacio = await espacioRepo.updateEstado(parseInt(req.params.id), estado);
     if (!espacio) return res.status(404).json({ status: 'error', message: 'Espacio no encontrado' });
     logger.info(`Estado de ${espacio.nombre_sala} → ${estado} por ${req.usuario.email}`);
     res.json({ status: 'ok', data: espacio });
@@ -157,15 +157,15 @@ const updateEstado = async (req, res, next) => {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: integer }
  *     responses:
  *       200: { description: Espacio eliminado }
  */
 const deleteEspacio = async (req, res, next) => {
   try {
-    const espacio = await Espacio.findByIdAndDelete(req.params.id);
-    if (!espacio) return res.status(404).json({ status: 'error', message: 'Espacio no encontrado' });
-    logger.info(`Espacio ${espacio.nombre_sala} eliminado por ${req.usuario.email}`);
+    const eliminado = await espacioRepo.deleteById(parseInt(req.params.id));
+    if (!eliminado) return res.status(404).json({ status: 'error', message: 'Espacio no encontrado' });
+    logger.info(`Espacio ${eliminado.nombre_sala} eliminado por ${req.usuario.email}`);
     res.json({ status: 'ok', message: 'Espacio eliminado correctamente' });
   } catch (error) { next(error); }
 };

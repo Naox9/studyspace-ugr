@@ -19,9 +19,6 @@ const createIndexes = async () => {
   try {
     const db = mongoose.connection.db;
 
-    // Índice único en email de usuarios
-    await db.collection('usuarios').createIndex({ email: 1 }, { unique: true });
-
     // Índice compuesto para consultas de disponibilidad
     await db.collection('reservas').createIndex({ espacio_id: 1, fecha_reserva: 1 });
 

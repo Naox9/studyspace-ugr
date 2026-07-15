@@ -1,5 +1,7 @@
 const cron = require('node-cron');
-const { Reserva, Usuario, Espacio } = require('../models/mongoModels');
+const { Reserva } = require('../models/mongoModels');
+const usuarioRepo = require('../repositories/usuarioRepo');
+const espacioRepo = require('../repositories/espacioRepo');
 const { emailCancelacion } = require('./emailService');
 const logger = require('../config/logger');
 
@@ -8,7 +10,7 @@ const confirmarCheckin = async (reservaId, usuarioId) => {
   const reserva = await Reserva.findById(reservaId);
 
   if (!reserva) throw Object.assign(new Error('Reserva no encontrada'), { status: 404 });
-  if (String(reserva.usuario_id) !== String(usuarioId)) {
+  if (reserva.usuario_id !== usuarioId) {
     throw Object.assign(new Error('No autorizado para hacer check-in en esta reserva'), { status: 403 });
   }
   if (reserva.estado !== 'pendiente') {
@@ -55,7 +57,7 @@ const iniciarCronAutoExpiracion = () => {
         estado: 'pendiente',
         confirmada: false,
         fecha_reserva: { $lte: ahora },
-      }).populate('usuario_id').populate('espacio_id');
+      });
 
       for (const reserva of reservasExpiradas) {
         const [h, m] = reserva.hora_inicio.split(':').map(Number);
@@ -68,17 +70,16 @@ const iniciarCronAutoExpiracion = () => {
 
           logger.warn(`⏰ Reserva ${reserva._id} expirada automáticamente (sin check-in)`);
 
-          // Notificar al usuario y sumar punto de penalización
-          if (reserva.usuario_id) {
-            await emailCancelacion(
-              reserva.usuario_id,
-              reserva,
-              reserva.espacio_id,
-              'expirada automáticamente por falta de check-in'
-            );
-            await Usuario.findByIdAndUpdate(reserva.usuario_id._id, {
-              $inc: { puntos_penalizacion: 1 },
-            });
+          // usuario_id/espacio_id ahora son enteros de Postgres: se busca el
+          // detalle ahí para poder notificar por email y sumar la penalización.
+          const [usuario, espacio] = await Promise.all([
+            usuarioRepo.findById(reserva.usuario_id),
+            espacioRepo.findById(reserva.espacio_id),
+          ]);
+
+          if (usuario && espacio) {
+            await emailCancelacion(usuario, reserva, espacio, 'expirada automáticamente por falta de check-in');
+            await usuarioRepo.incrementarPenalizacion(usuario.id_usuario);
           }
         }
       }

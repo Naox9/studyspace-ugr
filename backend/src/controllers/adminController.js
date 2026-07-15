@@ -1,4 +1,4 @@
-const { Usuario } = require('../models/mongoModels');
+const usuarioRepo = require('../repositories/usuarioRepo');
 const { generarReporteOcupacion, obtenerReportes } = require('../services/reporteService');
 
 /**
@@ -19,7 +19,7 @@ const { generarReporteOcupacion, obtenerReportes } = require('../services/report
  */
 const getUsuarios = async (req, res, next) => {
   try {
-    const usuarios = await Usuario.find({}, '-password -refresh_token').sort({ creado_en: -1 });
+    const usuarios = (await usuarioRepo.findAll()).map(usuarioRepo.sinDatosSensibles);
     res.json({ status: 'ok', total: usuarios.length, data: usuarios });
   } catch (error) { next(error); }
 };
@@ -34,7 +34,7 @@ const getUsuarios = async (req, res, next) => {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: integer }
  *     requestBody:
  *       content:
  *         application/json:
@@ -49,14 +49,9 @@ const getUsuarios = async (req, res, next) => {
 const updateUsuario = async (req, res, next) => {
   try {
     const { rol, puntos_penalizacion } = req.body;
-    const update = {};
-    if (rol) update.rol = rol;
-    if (puntos_penalizacion !== undefined) update.puntos_penalizacion = puntos_penalizacion;
-
-    const usuario = await Usuario.findByIdAndUpdate(req.params.id, update, { new: true, select: '-password -refresh_token' });
+    const usuario = await usuarioRepo.updateRolYPenalizacion(parseInt(req.params.id), { rol, puntos_penalizacion });
     if (!usuario) return res.status(404).json({ status: 'error', message: 'Usuario no encontrado' });
-
-    res.json({ status: 'ok', data: usuario });
+    res.json({ status: 'ok', data: usuarioRepo.sinDatosSensibles(usuario) });
   } catch (error) { next(error); }
 };
 
@@ -70,14 +65,14 @@ const updateUsuario = async (req, res, next) => {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: integer }
  *     responses:
  *       200: { description: Usuario eliminado }
  */
 const deleteUsuario = async (req, res, next) => {
   try {
-    const usuario = await Usuario.findByIdAndDelete(req.params.id);
-    if (!usuario) return res.status(404).json({ status: 'error', message: 'Usuario no encontrado' });
+    const eliminado = await usuarioRepo.deleteById(parseInt(req.params.id));
+    if (!eliminado) return res.status(404).json({ status: 'error', message: 'Usuario no encontrado' });
     res.json({ status: 'ok', message: 'Usuario eliminado correctamente' });
   } catch (error) { next(error); }
 };

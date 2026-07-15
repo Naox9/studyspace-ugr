@@ -19,4 +19,12 @@ pool.on('error', (err) => {
   console.error('❌ Error en el pool de PostgreSQL:', err.message);
 });
 
-module.exports = pool;
+// Helper genérico de consulta, usado por los repositorios (usuarioRepo, espacioRepo)
+const query = (text, params) => pool.query(text, params);
+
+// Comprobación de conectividad al arrancar el servidor (ver app.js)
+const testConnection = async () => {
+  await pool.query('SELECT 1');
+};
+
+module.exports = { pool, query, testConnection };
